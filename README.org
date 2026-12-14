@@ -10,12 +10,12 @@ mapped back to a line of the buffer. Inlined code maps to its call site.
 
 ** Commands
 
-| Command                        | Purpose                                      |
-|--------------------------------+----------------------------------------------|
-| =dxc-disasm=                   | Show the disassembly (=C-u= for =-Od=)       |
-| =dxc-disasm-edit-arguments=    | Edit the dxc arguments for this buffer       |
-| =dxc-disasm-follow-mode=       | Show the disassembly of the selected shader  |
-| =dxc-disasm-auto-refresh-mode= | Recompile after saving (or after idling)     |
+| Command                      | Purpose                                     |
+|------------------------------+---------------------------------------------|
+| =dxc-disasm=                   | Show the disassembly (=C-u= for =-Od=)          |
+| =dxc-disasm-edit-arguments=    | Edit the dxc arguments for this buffer      |
+| =dxc-disasm-follow-mode=       | Show the disassembly of the selected shader |
+| =dxc-disasm-auto-refresh-mode= | Recompile after saving (or after idling)    |
 
 ** Compiler arguments
 
