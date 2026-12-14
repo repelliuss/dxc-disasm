@@ -1,0 +1,39 @@
+* dxc-disasm
+
+Compile an HLSL buffer with dxc and show the disassembly with every instruction
+mapped back to a line of the buffer. Inlined code maps to its call site.
+
+- Moving point or the region highlights the matching instructions.
+- =RET= on an instruction visits its source line.
+- The buffer's current text is compiled, unsaved edits included.
+- =g= recompiles, =C-u g= toggles =-Od=, =a= edits the dxc arguments.
+
+** Commands
+
+| Command                        | Purpose                                      |
+|--------------------------------+----------------------------------------------|
+| =dxc-disasm=                   | Show the disassembly (=C-u= for =-Od=)       |
+| =dxc-disasm-edit-arguments=    | Edit the dxc arguments for this buffer       |
+| =dxc-disasm-follow-mode=       | Show the disassembly of the selected shader  |
+| =dxc-disasm-auto-refresh-mode= | Recompile after saving (or after idling)     |
+
+** Compiler arguments
+
+Set =dxc-disasm-arguments= (for example from =.dir-locals.el=), or set the
+buffer-local =dxc-disasm-arguments-function=, which is called with a callback
+and passes it the argument list. [[https://github.com/repelliuss/lsp-hlsl][lsp-hlsl]] uses the function to take the
+arguments from HLSL-LSP's effective configuration.
+
+#+begin_src emacs-lisp
+(setq-default dxc-disasm-arguments '("-T" "cs_6_6" "-E" "main" "-HV" "2021"))
+(dxc-disasm-follow-mode 1)
+(dxc-disasm-auto-refresh-mode 1)
+#+end_src
+
+** AI Usage
+
+This repository contains Anthropic Claude AI generated code.
+
+** License
+
+See [[LICENSE][LICENSE]].
