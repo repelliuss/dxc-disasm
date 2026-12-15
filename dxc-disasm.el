@@ -33,6 +33,12 @@
 (require 'seq)
 (require 'imenu)
 
+(declare-function treesit-parser-list "treesit")
+(declare-function treesit-node-at "treesit")
+(declare-function treesit-node-type "treesit")
+(declare-function treesit-parent-until "treesit")
+(declare-function treesit-defun-name "treesit")
+
 (defgroup dxc-disasm nil
   "Source-synced DXC disassembly."
   :group 'tools)
@@ -61,13 +67,17 @@ arguments and optionally a fallback dxc path.")
   :group 'dxc-disasm)
 
 (defcustom dxc-disasm-lib-exports t
-  "Export the buffer's functions when compiling a lib_* shader.
-dxc drops the code of functions that are not exported.  When non-nil and
-the arguments have -T lib_* but no -exports, the functions `imenu' finds
-in the buffer are passed to -exports.  Functions dxc cannot export, such
-as those taking a resource parameter, are dropped after the first try.
-Nil compiles the arguments as they are."
-  :type 'boolean
+  "Which functions to export when compiling a lib_* shader.
+dxc drops the code of functions that are not exported.  When the arguments
+have -T lib_* but no -exports:
+- t exports every function `imenu' finds in the buffer.  Functions dxc
+  cannot export (resource parameters) are dropped, and if dxc still fails
+  only the function at point is exported.
+- `at-point' exports only the function at point.
+- nil compiles the arguments as they are."
+  :type '(choice (const :tag "All functions, then the one at point" t)
+                 (const :tag "Function at point" at-point)
+                 (const :tag "None" nil))
   :group 'dxc-disasm)
 
 (defcustom dxc-disasm-auto-refresh-idle-delay nil
@@ -114,6 +124,9 @@ Nil recompiles only after saving."
 
 (defvar-local dxc-disasm--skipped nil
   "Functions left out of -exports because dxc cannot export them.")
+
+(defvar-local dxc-disasm--note nil
+  "Why only one function was exported last time, or nil.")
 
 (defvar-local dxc-disasm--target nil
   "Disassembly buffer shown for this source buffer.")
@@ -370,6 +383,7 @@ OPTIMIZED is nil when -Od was used."
         (custom (buffer-local-value 'dxc-disasm--args source))
         (exports (buffer-local-value 'dxc-disasm--exports source))
         (skipped (buffer-local-value 'dxc-disasm--skipped source))
+        (note (buffer-local-value 'dxc-disasm--note source))
         mapped)
     (with-current-buffer buf
       (let ((inhibit-read-only t)
@@ -393,7 +407,7 @@ OPTIMIZED is nil when -Od was used."
     (let ((window (display-buffer
                    buf '((display-buffer-reuse-window display-buffer-pop-up-window)))))
       (when window (set-window-margins window 6)))
-    (message "dxc-disasm: %d instructions mapped to source (%s)%s%s"
+    (message "dxc-disasm: %d instructions mapped to source (%s)%s%s%s"
              mapped (if optimized "optimized" "unoptimized, -Od")
              (if (zerop mapped)
                  " - no code generated; a lib_* profile drops functions that are not exported or an entry point"
@@ -401,7 +415,8 @@ OPTIMIZED is nil when -Od was used."
              (if skipped
                  (format "; not exported (resource parameters): %s"
                          (string-join skipped ", "))
-               ""))))
+               "")
+             (if note (concat "; " note) ""))))
 
 ;;; Compilation
 
@@ -422,21 +437,42 @@ OPTIMIZED is nil when -Od was used."
       (user-error "No dxc.exe found; set `dxc-disasm-executable', put dxc on `exec-path', or (with lsp-hlsl) set `lsp-hlsl-dxc-runtime-directory' to a folder holding dxc.exe.  HLSL-LSP bundles only dxcompiler.dll")))
 
 (defun dxc-disasm--imenu-functions (source)
-  "Return the function names `imenu' finds in SOURCE, without any LSP client."
+  "Return an alist (NAME . POSITION) of the functions `imenu' finds in SOURCE.
+The index comes from the major mode, bypassing any LSP client."
   (with-current-buffer source
     (let ((index (and imenu-create-index-function
                       (ignore-errors
                         (save-excursion
                           (funcall (advice--cd*r imenu-create-index-function))))))
-          names)
+          functions)
       (dolist (category index)
         (when (and (imenu--subalist-p category)
                    (string-match-p "function\\|method" (car category)))
           (dolist (entry (cdr category))
             (when (and (stringp (car entry))
-                       (string-match-p "\\`[[:alpha:]_][[:alnum:]_]*\\'" (car entry)))
-              (push (car entry) names)))))
-      (delete-dups (nreverse names)))))
+                       (string-match-p "\\`[[:alpha:]_][[:alnum:]_]*\\'" (car entry))
+                       (not (assoc (car entry) functions)))
+              (push (cons (car entry)
+                          (if (markerp (cdr entry)) (marker-position (cdr entry)) (cdr entry)))
+                    functions)))))
+      (nreverse functions))))
+
+(defun dxc-disasm--function-at-point (source)
+  "Return the name of the function containing point in SOURCE, or nil.
+Uses tree-sitter when SOURCE has a parser, otherwise the `imenu' index."
+  (with-current-buffer source
+    (or (and (fboundp 'treesit-parser-list) (treesit-parser-list)
+             (let* ((node (treesit-node-at (point)))
+                    (function (treesit-parent-until
+                               node (lambda (n) (equal (treesit-node-type n) "function_definition")) t))
+                    (name (and function (treesit-defun-name function))))
+               (and name (string-match-p "\\`[[:alpha:]_][[:alnum:]_]*\\'" name) name)))
+        (let ((point (point)) name (best -1))
+          (dolist (function (dxc-disasm--imenu-functions source))
+            (when (and (integerp (cdr function)) (<= (cdr function) point) (> (cdr function) best))
+              (setq name (car function)
+                    best (cdr function))))
+          name))))
 
 (defun dxc-disasm--auto-exports (source args)
   "Return the functions to export for SOURCE compiled with ARGS, or nil."
@@ -444,7 +480,10 @@ OPTIMIZED is nil when -Od was used."
     (and profile (string-prefix-p "lib_" profile)
          (not (member "-exports" args))
          (not (member "-default-linkage" args))
-         (dxc-disasm--imenu-functions source))))
+         (if (eq dxc-disasm-lib-exports 'at-point)
+             (let ((name (dxc-disasm--function-at-point source)))
+               (and name (list name)))
+           (mapcar #'car (dxc-disasm--imenu-functions source))))))
 
 (defun dxc-disasm--unexportable (log)
   "Return the function names LOG says dxc cannot export."
@@ -455,12 +494,21 @@ OPTIMIZED is nil when -Od was used."
       (setq start (match-end 0)))
     names))
 
-(defun dxc-disasm--run (source args fallback unoptimized &optional exports skipped)
+(defun dxc-disasm--first-error (log)
+  "Return the first error line of LOG."
+  (if (string-match "error: .*" log) (match-string 0 log) "unknown error"))
+
+(defconst dxc-disasm--export-caveat
+  "A lib_* shader cannot export functions that use static global resources (such as descriptor heap globals).  Export other functions with -exports (press a in the disassembly buffer), or set `dxc-disasm-lib-exports' to nil."
+  "Hint shown when compiling with exported functions failed.")
+
+(defun dxc-disasm--run (source args fallback unoptimized &optional exports skipped note)
   "Compile SOURCE with ARGS and show the disassembly.
 FALLBACK is a dxc path used when none is configured or on `exec-path'.
 EXPORTS is the list of functions to export, or `none' for no exports; nil
 chooses them as `dxc-disasm-lib-exports' says.  SKIPPED lists the functions
-already dropped because dxc cannot export them."
+already dropped because dxc cannot export them.  NOTE explains why only the
+function at point is exported."
   (unless args (user-error "No dxc arguments; set `dxc-disasm-arguments'"))
   (let* ((base-args args)
          (exports (cond ((eq exports 'none) nil)
@@ -492,24 +540,35 @@ already dropped because dxc cannot export them."
      (lambda (process _event)
        (when (memq (process-status process) '(exit signal))
          (unwind-protect
-              (let* ((text (with-current-buffer log (string-trim (buffer-string))))
-                     (bad (and exports (dxc-disasm--unexportable text)))
-                     (rest (seq-difference exports bad)))
-                (cond ((not (buffer-live-p source)))
-                      ((eq (process-exit-status process) 0)
-                       (with-current-buffer source
-                         (setq dxc-disasm--exports exports
-                               dxc-disasm--skipped skipped))
-                       (dxc-disasm--show source output (not unoptimized) file))
-                      (bad
-                       (dxc-disasm--run source base-args fallback unoptimized
-                                        (or rest 'none)
-                                        (append skipped bad)))
-                      (t (message "dxc-disasm: dxc failed%s: %s"
-                                  (if exports
-                                      " with the exported functions (see `dxc-disasm-lib-exports')"
-                                    "")
-                                  text))))
+             (let* ((ok (eq (process-exit-status process) 0))
+                    (text (with-current-buffer log (string-trim (buffer-string))))
+                    (bad (and exports (not ok) (dxc-disasm--unexportable text)))
+                    (rest (seq-difference exports bad))
+                    (name (and exports (not ok) (not bad) (not note)
+                               (eq dxc-disasm-lib-exports t)
+                               (buffer-live-p source)
+                               (dxc-disasm--function-at-point source))))
+               (cond ((not (buffer-live-p source)))
+                     (ok
+                      (with-current-buffer source
+                        (setq dxc-disasm--exports exports
+                              dxc-disasm--skipped skipped
+                              dxc-disasm--note note))
+                      (dxc-disasm--show source output (not unoptimized) file))
+                     (bad
+                      (dxc-disasm--run source base-args fallback unoptimized
+                                       (or rest 'none) (append skipped bad) note))
+                     ((and name (not (equal exports (list name))))
+                      (dxc-disasm--run
+                       source base-args fallback unoptimized (list name) nil
+                       (format "exporting every function failed (%s), so only %s is exported"
+                               (dxc-disasm--first-error text) name)))
+                     (t (message "dxc-disasm: dxc failed%s: %s%s"
+                                 (if exports " with exported functions" "")
+                                 text
+                                 (if exports
+                                     (concat "\n" dxc-disasm--export-caveat)
+                                   "")))))
            (ignore-errors (delete-file output))
            (ignore-errors (delete-file object))
            (ignore-errors (delete-directory tmpdir t))
