@@ -394,7 +394,7 @@ OPTIMIZED is nil when -Od was used."
            dxc-disasm-executable)
       (executable-find "dxc")
       (and fallback (file-executable-p fallback) fallback)
-      (user-error "No dxc found; set `dxc-disasm-executable'")))
+      (user-error "No dxc.exe found; set `dxc-disasm-executable', put dxc on `exec-path', or (with lsp-hlsl) set `lsp-hlsl-dxc-runtime-directory' to a folder holding dxc.exe.  HLSL-LSP bundles only dxcompiler.dll")))
 
 (defun dxc-disasm--run (source args fallback unoptimized)
   "Compile SOURCE with ARGS and show the disassembly.
