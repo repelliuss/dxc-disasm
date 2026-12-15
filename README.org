@@ -36,6 +36,10 @@ dxc drops the code of functions that a =lib_*= shader does not export. With =dxc
 
 Functions that use static global resources, such as descriptor heap globals, cannot be exported from a lib at all. Then the error and a hint are shown; export other functions with =-exports= (=a=).
 
+** Messages
+
+Every message goes through =dxc-disasm-message-function=, called with a level (=info= or =error=) and the text. The default shows it in the echo area.
+
 ** AI Usage
 
 This repository contains Anthropic Claude AI generated code.

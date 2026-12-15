@@ -61,6 +61,20 @@ directory-local variables."
 It receives CALLBACK and must call it, possibly later, with the list of
 arguments and optionally a fallback dxc path.")
 
+(defcustom dxc-disasm-message-function #'dxc-disasm-default-message
+  "Function that shows a message to the user.
+It is called with a LEVEL, one of `info' or `error', and the TEXT."
+  :type 'function
+  :group 'dxc-disasm)
+
+(defun dxc-disasm-default-message (_level text)
+  "Show TEXT in the echo area."
+  (message "%s" text))
+
+(defun dxc-disasm--notify (level format &rest args)
+  "Pass a message built from FORMAT and ARGS, at LEVEL, to the message function."
+  (funcall dxc-disasm-message-function level (apply #'format format args)))
+
 (defcustom dxc-disasm-modes '(hlsl-mode hlsl-ts-mode)
   "Major modes whose buffers `dxc-disasm-follow-mode' follows."
   :type '(repeat symbol)
@@ -407,15 +421,15 @@ OPTIMIZED is nil when -Od was used."
     (let ((window (display-buffer
                    buf '((display-buffer-reuse-window display-buffer-pop-up-window)))))
       (when window (set-window-margins window 6)))
-    (message "dxc-disasm: %d instructions mapped to source (%s)%s%s%s"
-             mapped (if optimized "optimized" "unoptimized, -Od")
-             (if (zerop mapped)
-                 " - no code generated; a lib_* profile drops functions that are not exported or an entry point"
-               "")
-             (if skipped
-                 (concat "; not exported - " (dxc-disasm--skipped-summary skipped))
-               "")
-             (if note (concat "; " note) ""))))
+    (dxc-disasm--notify 'info "dxc-disasm: %d instructions mapped to source (%s)%s%s%s"
+                        mapped (if optimized "optimized" "unoptimized, -Od")
+                        (if (zerop mapped)
+                            " - no code generated; a lib_* profile drops functions that are not exported or an entry point"
+                          "")
+                        (if skipped
+                            (concat "; not exported - " (dxc-disasm--skipped-summary skipped))
+                          "")
+                        (if note (concat "; " note) ""))))
 
 ;;; Compilation
 
@@ -584,13 +598,13 @@ NOTE explains why only the function at point is exported."
                        source base-args fallback unoptimized (list name) nil
                        (format "exporting every function failed (%s), so only %s is exported"
                                (dxc-disasm--first-error text) name)))
-                     (t (message "dxc-disasm: dxc failed%s: %s%s"
-                                 (if exports " with exported functions" "")
-                                 text
-                                 (cond ((not exports) "")
-                                       ((string-match-p "Could not find target for export" text)
-                                        (concat "\n" dxc-disasm--missing-caveat))
-                                       (t (concat "\n" dxc-disasm--export-caveat)))))))
+                     (t (dxc-disasm--notify 'error "dxc-disasm: dxc failed%s: %s%s"
+                                            (if exports " with exported functions" "")
+                                            text
+                                            (cond ((not exports) "")
+                                                  ((string-match-p "Could not find target for export" text)
+                                                   (concat "\n" dxc-disasm--missing-caveat))
+                                                  (t (concat "\n" dxc-disasm--export-caveat)))))))
            (ignore-errors (delete-file output))
            (ignore-errors (delete-file object))
            (ignore-errors (delete-directory tmpdir t))
@@ -666,7 +680,7 @@ go back to them.  -Od, -Zi and the output options are added on top."
         (with-current-buffer buffer
           (condition-case err
               (dxc-disasm od)
-            (error (message "dxc-disasm follow: %s" (error-message-string err)))))))))
+            (error (dxc-disasm--notify 'error "dxc-disasm follow: %s" (error-message-string err)))))))))
 
 (defun dxc-disasm-follow-schedule (&rest _)
   "Update the disassembly shortly after the selected buffer changes."
@@ -707,7 +721,7 @@ that buffer's disassembly in the same window."
     (with-current-buffer buffer
       (condition-case err
           (dxc-disasm (buffer-local-value 'dxc-disasm--od dxc-disasm--target))
-        (error (message "dxc-disasm refresh: %s" (error-message-string err)))))))
+        (error (dxc-disasm--notify 'error "dxc-disasm refresh: %s" (error-message-string err)))))))
 
 (defun dxc-disasm-auto-refresh--after-save ()
   "Recompile after saving."
