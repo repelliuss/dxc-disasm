@@ -30,6 +30,10 @@ arguments from HLSL-LSP's effective configuration.
 (dxc-disasm-auto-refresh-mode 1)
 #+end_src
 
+** Library profiles
+
+dxc drops the code of functions that a =lib_*= shader does not export. While =dxc-disasm-lib-exports= is non-nil (the default), the functions that =imenu= finds in the buffer are passed to =-exports=, and the ones dxc cannot export (those taking a resource parameter) are left out. If dxc still fails, for example because exported functions use a static global resource, set it to nil and pass =-exports= yourself with =a=.
+
 ** AI Usage
 
 This repository contains Anthropic Claude AI generated code.
