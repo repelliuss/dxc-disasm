@@ -112,6 +112,9 @@ Nil recompiles only after saving."
 (defvar-local dxc-disasm--exports nil
   "Functions passed to -exports by `dxc-disasm-lib-exports' last time.")
 
+(defvar-local dxc-disasm--skipped nil
+  "Functions left out of -exports because dxc cannot export them.")
+
 (defvar-local dxc-disasm--target nil
   "Disassembly buffer shown for this source buffer.")
 
@@ -366,6 +369,7 @@ OPTIMIZED is nil when -Od was used."
   (let ((buf (get-buffer-create dxc-disasm-buffer-name))
         (custom (buffer-local-value 'dxc-disasm--args source))
         (exports (buffer-local-value 'dxc-disasm--exports source))
+        (skipped (buffer-local-value 'dxc-disasm--skipped source))
         mapped)
     (with-current-buffer buf
       (let ((inhibit-read-only t)
@@ -389,10 +393,14 @@ OPTIMIZED is nil when -Od was used."
     (let ((window (display-buffer
                    buf '((display-buffer-reuse-window display-buffer-pop-up-window)))))
       (when window (set-window-margins window 6)))
-    (message "dxc-disasm: %d instructions mapped to source (%s)%s"
+    (message "dxc-disasm: %d instructions mapped to source (%s)%s%s"
              mapped (if optimized "optimized" "unoptimized, -Od")
              (if (zerop mapped)
                  " - no code generated; a lib_* profile drops functions that are not exported or an entry point"
+               "")
+             (if skipped
+                 (format "; not exported (resource parameters): %s"
+                         (string-join skipped ", "))
                ""))))
 
 ;;; Compilation
@@ -447,11 +455,12 @@ OPTIMIZED is nil when -Od was used."
       (setq start (match-end 0)))
     names))
 
-(defun dxc-disasm--run (source args fallback unoptimized &optional exports)
+(defun dxc-disasm--run (source args fallback unoptimized &optional exports skipped)
   "Compile SOURCE with ARGS and show the disassembly.
 FALLBACK is a dxc path used when none is configured or on `exec-path'.
 EXPORTS is the list of functions to export, or `none' for no exports; nil
-chooses them as `dxc-disasm-lib-exports' says."
+chooses them as `dxc-disasm-lib-exports' says.  SKIPPED lists the functions
+already dropped because dxc cannot export them."
   (unless args (user-error "No dxc arguments; set `dxc-disasm-arguments'"))
   (let* ((base-args args)
          (exports (cond ((eq exports 'none) nil)
@@ -489,11 +498,13 @@ chooses them as `dxc-disasm-lib-exports' says."
                 (cond ((not (buffer-live-p source)))
                       ((eq (process-exit-status process) 0)
                        (with-current-buffer source
-                         (setq dxc-disasm--exports exports))
+                         (setq dxc-disasm--exports exports
+                               dxc-disasm--skipped skipped))
                        (dxc-disasm--show source output (not unoptimized) file))
                       (bad
                        (dxc-disasm--run source base-args fallback unoptimized
-                                        (or rest 'none)))
+                                        (or rest 'none)
+                                        (append skipped bad)))
                       (t (message "dxc-disasm: dxc failed%s: %s"
                                   (if exports
                                       " with the exported functions (see `dxc-disasm-lib-exports')"
