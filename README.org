@@ -32,7 +32,7 @@ arguments from HLSL-LSP's effective configuration.
 
 ** Library profiles
 
-dxc drops the code of functions that a =lib_*= shader does not export. With =dxc-disasm-lib-exports= set to =t= (the default), the functions that =imenu= finds in the buffer are passed to =-exports=. Functions dxc cannot export (resource parameters) are left out and listed in the message. If dxc still fails, only the function at point is exported (found with tree-sitter when available) and the message says why. Set it to =at-point= to export only that function from the start, or to nil to compile the arguments as they are.
+dxc drops the code of functions that a =lib_*= shader does not export. With =dxc-disasm-lib-exports= set to =t= (the default), the functions that =imenu= finds in the buffer are passed to =-exports=. Functions dxc cannot export are left out and listed in the message: those with resource parameters, and those missing from the compiled code (for example inside an =#if= that no variant enables). If dxc still fails, only the function at point is exported (found with tree-sitter when available) and the message says why. Set it to =at-point= to export only that function from the start, or to nil to compile the arguments as they are.
 
 Functions that use static global resources, such as descriptor heap globals, cannot be exported from a lib at all. Then the error and a hint are shown; export other functions with =-exports= (=a=).
 

@@ -413,8 +413,7 @@ OPTIMIZED is nil when -Od was used."
                  " - no code generated; a lib_* profile drops functions that are not exported or an entry point"
                "")
              (if skipped
-                 (format "; not exported (resource parameters): %s"
-                         (string-join skipped ", "))
+                 (concat "; not exported - " (dxc-disasm--skipped-summary skipped))
                "")
              (if note (concat "; " note) ""))))
 
@@ -485,14 +484,32 @@ Uses tree-sitter when SOURCE has a parser, otherwise the `imenu' index."
                (and name (list name)))
            (mapcar #'car (dxc-disasm--imenu-functions source))))))
 
-(defun dxc-disasm--unexportable (log)
-  "Return the function names LOG says dxc cannot export."
-  (let (names (start 0))
-    (while (string-match "Exported function [^?\n]*\\?\\([^@\n]+\\)@@.*must not contain a resource"
-                         log start)
-      (push (match-string 1 log) names)
-      (setq start (match-end 0)))
-    names))
+(defun dxc-disasm--unexportable (log exports)
+  "Return an alist (NAME . REASON) of the EXPORTS that LOG says dxc rejected.
+REASON is `resource' for a resource parameter, or `missing' when the
+function is not in the compiled code, for example inside an #if."
+  (let (found)
+    (dolist (rule '(("Exported function [^?\n]*\\?\\([^@\n]+\\)@@.*must not contain a resource" . resource)
+                    ("Could not find target for export: \\([^ \n]+\\)" . missing)))
+      (let ((start 0))
+        (while (string-match (car rule) log start)
+          (push (cons (match-string 1 log) (cdr rule)) found)
+          (setq start (match-end 0)))))
+    (seq-filter (lambda (entry) (member (car entry) exports)) (nreverse found))))
+
+(defun dxc-disasm--skipped-summary (skipped)
+  "Describe the SKIPPED (NAME . REASON) functions for the user."
+  (let (parts)
+    (dolist (reason '(missing resource))
+      (let ((names (mapcar #'car (seq-filter (lambda (s) (eq (cdr s) reason)) skipped))))
+        (when names
+          (push (format "%s: %s"
+                        (if (eq reason 'missing)
+                            "not in the compiled code (inside an #if? select a variant)"
+                          "resource parameter")
+                        (string-join names ", "))
+                parts))))
+    (string-join (nreverse parts) "; ")))
 
 (defun dxc-disasm--first-error (log)
   "Return the first error line of LOG."
@@ -502,13 +519,17 @@ Uses tree-sitter when SOURCE has a parser, otherwise the `imenu' index."
   "A lib_* shader cannot export functions that use static global resources (such as descriptor heap globals).  Export other functions with -exports (press a in the disassembly buffer), or set `dxc-disasm-lib-exports' to nil."
   "Hint shown when compiling with exported functions failed.")
 
+(defconst dxc-disasm--missing-caveat
+  "The function is not in the compiled code, probably because it is inside an #if that the arguments do not enable.  Select a variant or add a -D define with a (the edit-arguments key)."
+  "Hint shown when an exported function does not exist in the compiled code.")
+
 (defun dxc-disasm--run (source args fallback unoptimized &optional exports skipped note)
   "Compile SOURCE with ARGS and show the disassembly.
 FALLBACK is a dxc path used when none is configured or on `exec-path'.
 EXPORTS is the list of functions to export, or `none' for no exports; nil
-chooses them as `dxc-disasm-lib-exports' says.  SKIPPED lists the functions
-already dropped because dxc cannot export them.  NOTE explains why only the
-function at point is exported."
+chooses them as `dxc-disasm-lib-exports' says.  SKIPPED is the alist
+(NAME . REASON) of functions already dropped because dxc cannot export them.
+NOTE explains why only the function at point is exported."
   (unless args (user-error "No dxc arguments; set `dxc-disasm-arguments'"))
   (let* ((base-args args)
          (exports (cond ((eq exports 'none) nil)
@@ -542,8 +563,8 @@ function at point is exported."
          (unwind-protect
              (let* ((ok (eq (process-exit-status process) 0))
                     (text (with-current-buffer log (string-trim (buffer-string))))
-                    (bad (and exports (not ok) (dxc-disasm--unexportable text)))
-                    (rest (seq-difference exports bad))
+                    (bad (and exports (not ok) (dxc-disasm--unexportable text exports)))
+                    (rest (seq-remove (lambda (e) (assoc e bad)) exports))
                     (name (and exports (not ok) (not bad) (not note)
                                (eq dxc-disasm-lib-exports t)
                                (buffer-live-p source)
@@ -566,9 +587,10 @@ function at point is exported."
                      (t (message "dxc-disasm: dxc failed%s: %s%s"
                                  (if exports " with exported functions" "")
                                  text
-                                 (if exports
-                                     (concat "\n" dxc-disasm--export-caveat)
-                                   "")))))
+                                 (cond ((not exports) "")
+                                       ((string-match-p "Could not find target for export" text)
+                                        (concat "\n" dxc-disasm--missing-caveat))
+                                       (t (concat "\n" dxc-disasm--export-caveat)))))))
            (ignore-errors (delete-file output))
            (ignore-errors (delete-file object))
            (ignore-errors (delete-directory tmpdir t))
